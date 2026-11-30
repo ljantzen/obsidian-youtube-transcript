@@ -19,8 +19,8 @@
 	"license": "MIT",
 	"devDependencies": {
 		"@eslint/compat": "^2.1.1",
-		"@types/node": "^26.6.6",
-		"@vitest/coverage-v8": "^5.1.0",
+		"@types/node": "^26.6.11",
+		"@vitest/coverage-v8": "^5.1.2",
 		"esbuild": "^0.28.2",
 		"eslint": "^10.0.0",
 		"eslint-plugin-obsidianmd": "^0.5.1",
