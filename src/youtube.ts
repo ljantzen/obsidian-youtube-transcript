@@ -9,6 +9,7 @@ import type {
   LLMResponse,
   RetryModalConstructor,
   VideoDetails,
+  CancellationToken,
 } from "./types";
 import { extractVideoId, decodeHtmlEntities, formatTimestamp } from "./utils";
 import { getProviderName, hasProviderKey } from "./providerUtils";
@@ -314,6 +315,7 @@ export async function getYouTubeTranscript(
   statusCallback?: StatusCallback,
   RetryModal?: RetryModalConstructor,
   preferredLanguageCode?: string | null,
+  cancellationToken?: CancellationToken,
 ): Promise<TranscriptResult> {
   const videoId = extractVideoId(url);
   if (!videoId) {
@@ -486,6 +488,7 @@ export async function getYouTubeTranscript(
             statusCallback,
             RetryModal,
             captionTrack.languageCode,
+            cancellationToken,
           );
 
           return {
@@ -519,6 +522,7 @@ export async function getYouTubeTranscript(
     statusCallback,
     RetryModal,
     captionTrack.languageCode,
+    cancellationToken,
   );
 
   return {
@@ -542,6 +546,7 @@ async function parseTranscript(
   statusCallback?: StatusCallback,
   RetryModal?: RetryModalConstructor,
   transcriptLanguageCode?: string,
+  cancellationToken?: CancellationToken,
 ): Promise<LLMResponse & { segments: TranscriptSegment[] }> {
   // Parse XML and extract text with timestamps
   const parser = new DOMParser();
@@ -806,6 +811,7 @@ async function parseTranscript(
         statusCallback,
         RetryModal,
         transcriptLanguageCode,
+        cancellationToken,
       );
       return { ...processed, segments: transcriptSegments };
     }
@@ -831,6 +837,7 @@ async function processWithLLM(
   statusCallback?: StatusCallback,
   RetryModal?: RetryModalConstructor,
   transcriptLanguageCode?: string,
+  cancellationToken?: CancellationToken,
 ): Promise<LLMResponse> {
   if (!hasProviderKey(provider, settings)) {
     const providerName = getProviderName(provider);
@@ -851,6 +858,7 @@ async function processWithLLM(
         statusCallback,
         RetryModal,
         transcriptLanguageCode,
+        cancellationToken,
       );
     case "gemini":
       return await processWithGemini(
@@ -861,6 +869,7 @@ async function processWithLLM(
         statusCallback,
         RetryModal,
         transcriptLanguageCode,
+        cancellationToken,
       );
     case "claude":
       return await processWithClaude(
@@ -871,6 +880,7 @@ async function processWithLLM(
         statusCallback,
         RetryModal,
         transcriptLanguageCode,
+        cancellationToken,
       );
     default: {
       // Check if it's a custom provider
@@ -887,6 +897,7 @@ async function processWithLLM(
           statusCallback,
           RetryModal,
           transcriptLanguageCode,
+          cancellationToken,
         );
       }
       new Notice(`Unsupported LLM provider: ${String(provider)}`, 10000);

@@ -8,9 +8,11 @@ import type {
   StatusCallback,
   RetryModalConstructor,
   CustomLLMProvider,
+  CancellationToken,
 } from "../types";
 import { DEFAULT_SETTINGS } from "../settings";
-import { UserCancelledError, TimeoutError } from "./openai";
+import { TimeoutError } from "./openai";
+import { UserCancelledError } from "./cancellation";
 import { raceWithTimeout } from "./requestTimeout";
 import { parseLLMResponse, getProcessingStatusMessage } from "./parser";
 import {
@@ -28,6 +30,7 @@ export async function processWithCustomProvider(
   statusCallback?: StatusCallback,
   RetryModal?: RetryModalConstructor,
   transcriptLanguageCode?: string,
+  cancellationToken?: CancellationToken,
 ): Promise<LLMResponse> {
   if (!provider.apiKey || provider.apiKey.trim() === "") {
     console.debug(
@@ -140,6 +143,7 @@ export async function processWithCustomProvider(
       complete: requestCompletion,
       statusCallback,
       state: chunkState,
+      cancellationToken,
     });
     return parseLLMResponse(responseContent.trim(), generateSummary);
   };
@@ -147,6 +151,11 @@ export async function processWithCustomProvider(
   try {
     return await makeRequest();
   } catch (error: unknown) {
+    // Cancellation isn't a provider failure: let it propagate as-is so
+    // main.ts's silent-abort check (error instanceof UserCancelledError)
+    // still matches instead of this being re-wrapped into a shown error.
+    if (error instanceof UserCancelledError) throw error;
+
     const errorMessage =
       error instanceof Error ? error.message : "Unknown error";
 

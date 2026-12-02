@@ -12,6 +12,7 @@ import {
   type LLMCompletion,
 } from "../src/llm/chunking";
 import { getClaudeMaxOutputTokens } from "../src/llm/claude";
+import { UserCancelledError } from "../src/llm/cancellation";
 
 const words = (count: number, prefix = "word") =>
   Array.from({ length: count }, (_, i) => `${prefix}${i}`).join(" ");
@@ -393,6 +394,99 @@ describe("Chunked LLM processing", () => {
       expect(statusCallback).toHaveBeenCalledWith(
         expect.stringMatching(/Processing transcript with Test \(part 1 of \d+\)/),
       );
+    });
+
+    describe("cancellation", () => {
+      it("should stop between chunks once cancelled, without starting the next one", async () => {
+        const cancellationToken = { cancelled: false };
+        let calls = 0;
+        const complete = vi.fn(async (prompt: string): Promise<LLMCompletion> => {
+          calls++;
+          if (calls === 2) cancellationToken.cancelled = true;
+          return { text: echoTranscript(prompt), truncated: false };
+        });
+
+        await expect(
+          processTranscriptInChunks({
+            ...baseOptions,
+            transcript: words(1500),
+            generateSummary: false,
+            complete,
+            chunkSize: 2000,
+            cancellationToken,
+          }),
+        ).rejects.toThrow(UserCancelledError);
+
+        const totalChunks = splitTranscriptIntoChunks(words(1500), 2000).length;
+        expect(calls).toBe(2);
+        expect(calls).toBeLessThan(totalChunks);
+      });
+
+      it("should stop before requesting the summary once cancelled", async () => {
+        // A single-request transcript folds the summary into the same prompt,
+        // so this needs a chunked (multi-part) transcript to reach the
+        // separate summary request at all.
+        const transcript = words(1500);
+        const totalChunks = splitTranscriptIntoChunks(transcript, 2000).length;
+        const cancellationToken = { cancelled: false };
+        let calls = 0;
+        const complete = vi.fn(async (prompt: string): Promise<LLMCompletion> => {
+          if (prompt.startsWith("Write a concise summary")) {
+            throw new Error("summary should not have been requested");
+          }
+          calls++;
+          if (calls === totalChunks) cancellationToken.cancelled = true;
+          return { text: echoTranscript(prompt), truncated: false };
+        });
+
+        await expect(
+          processTranscriptInChunks({
+            ...baseOptions,
+            transcript,
+            generateSummary: true,
+            complete,
+            chunkSize: 2000,
+            cancellationToken,
+          }),
+        ).rejects.toThrow(UserCancelledError);
+
+        expect(calls).toBe(totalChunks);
+      });
+
+      it("should not resend already-completed chunks when retried after a cancellation", async () => {
+        const transcript = words(1500);
+        const state = createChunkedProcessingState();
+        const cancellationToken = { cancelled: false };
+        let calls = 0;
+        const complete = vi.fn(async (prompt: string): Promise<LLMCompletion> => {
+          calls++;
+          if (calls === 2) cancellationToken.cancelled = true;
+          return { text: echoTranscript(prompt), truncated: false };
+        });
+
+        const options = {
+          ...baseOptions,
+          transcript,
+          generateSummary: false,
+          complete,
+          chunkSize: 2000,
+          state,
+          cancellationToken,
+        };
+
+        await expect(processTranscriptInChunks(options)).rejects.toThrow(UserCancelledError);
+        // The 2nd chunk's result is stored before the loop's next iteration
+        // checks cancellation and stops, so both of the first two are cached.
+        expect(state.chunkResults.size).toBe(2);
+
+        cancellationToken.cancelled = false;
+        const callsBeforeResume = calls;
+        const result = await processTranscriptInChunks(options);
+        const totalChunks = splitTranscriptIntoChunks(transcript, 2000).length;
+
+        expect(calls - callsBeforeResume).toBe(totalChunks - 2);
+        expect(result).toContain("word1499");
+      });
     });
   });
 

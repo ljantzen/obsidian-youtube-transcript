@@ -136,6 +136,17 @@ export interface TranscriptResult {
 
 export type FileFormat = "markdown" | "pdf" | "srt";
 
+/**
+ * Shared mutable flag set by the Cancel button on YouTubeUrlModal while a
+ * fetch/LLM job it started is still running. Checked cooperatively between
+ * chunks, between file formats, and before file creation — it can't abort an
+ * in-flight HTTP request (Obsidian's requestUrl has no AbortSignal), but it
+ * stops the job at the next checkpoint instead of letting it run to completion.
+ */
+export interface CancellationToken {
+  cancelled: boolean;
+}
+
 export interface ProcessTranscriptOptions {
   url: string;
   createNewFile: boolean;
@@ -151,6 +162,7 @@ export interface ProcessTranscriptOptions {
   disableCoverNote?: boolean;
   fileFormats?: FileFormat[];
   skipDuplicateCheck?: boolean;
+  cancellationToken?: CancellationToken;
 }
 
 export interface TranscriptFileOptions {

@@ -37,7 +37,7 @@ import {
   TranscriptFetchErrorModal,
 } from "./modals";
 import { YouTubeTranscriptSettingTab } from "./settingsTab";
-import { UserCancelledError } from "./llm/openai";
+import { UserCancelledError, throwIfCancelled } from "./llm/cancellation";
 
 export default class YouTubeTranscriptPlugin extends Plugin {
   settings: YouTubeTranscriptPluginSettings;
@@ -253,6 +253,7 @@ export default class YouTubeTranscriptPlugin extends Plugin {
         languageCode,
         promptText,
         selectedPromptId,
+        cancellationToken,
       }) => {
         this.settings.lastSelectedPromptId = selectedPromptId;
         await this.saveSettings();
@@ -276,13 +277,17 @@ export default class YouTubeTranscriptPlugin extends Plugin {
           }
         }
 
-        // Process each selected format
+        // Process each selected format. UserCancelledError is swallowed inside
+        // processTranscript, so the loop checks the token itself to stop moving
+        // on to the next format once Cancel has been clicked.
         for (const fileFormat of fileFormats) {
+          if (cancellationToken?.cancelled) break;
           await this.processTranscript({
             url, createNewFile, includeVideoUrl, generateSummary, useLLM,
             llmProvider, selectedDirectory, tagWithChannelName,
             fileFormat, languageCode, promptText, disableCoverNote, fileFormats,
             skipDuplicateCheck: true,
+            cancellationToken,
           });
         }
       },
@@ -413,7 +418,7 @@ export default class YouTubeTranscriptPlugin extends Plugin {
       url, createNewFile, includeVideoUrl, generateSummary, useLLM,
       llmProvider, selectedDirectory, tagWithChannelName, fileFormat,
       languageCode, promptText, disableCoverNote = false, fileFormats = [],
-      skipDuplicateCheck = false,
+      skipDuplicateCheck = false, cancellationToken,
     } = options;
     const videoId = extractVideoId(url);
     if (!skipDuplicateCheck && createNewFile && this.settings.checkForDuplicates) {
@@ -470,6 +475,7 @@ export default class YouTubeTranscriptPlugin extends Plugin {
         },
         RetryConfirmationModal,
         languageToUse,
+        cancellationToken,
       );
 
       const { transcript, title, summary, channelName, videoDetails, segments } = result;
@@ -477,6 +483,10 @@ export default class YouTubeTranscriptPlugin extends Plugin {
       if (!transcript || transcript.trim().length === 0) {
         throw new Error("Transcript is empty");
       }
+
+      // Checkpoint: stop before writing anything if Cancel was clicked while the
+      // fetch/LLM work above was in flight.
+      throwIfCancelled(cancellationToken);
 
       // Normalize the URL to watch format
       const normalizedUrl = videoId

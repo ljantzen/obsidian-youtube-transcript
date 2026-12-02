@@ -1,6 +1,6 @@
 import { App, Modal, TextComponent, MarkdownView, Notice } from "obsidian";
 import type { TFile } from "obsidian";
-import type { LLMProvider, YouTubeTranscriptPluginSettings, CaptionTrack, SavedPrompt } from "../types";
+import type { LLMProvider, YouTubeTranscriptPluginSettings, CaptionTrack, SavedPrompt, CancellationToken } from "../types";
 import { extractVideoId, stripTrackingParams } from "../utils";
 import { getAvailableLanguages } from "../youtube";
 import { getPromptOptions, resolvePromptOption, isPromptDirty } from "../prompts";
@@ -25,6 +25,8 @@ export interface YouTubeUrlModalSubmitResult {
   languageCode: string | null;
   promptText: string;
   selectedPromptId: string;
+  /** Set by this modal's Cancel button once submission has started. */
+  cancellationToken: CancellationToken;
 }
 
 export class YouTubeUrlModal extends Modal {
@@ -239,6 +241,10 @@ export class YouTubeUrlModal extends Modal {
     let hasDuplicate = false;
     let submitButtonEl: HTMLButtonElement | null = null;
     let isSubmitting = false;
+    // Shared with the onSubmit callback so Cancel can stop work already in
+    // flight; onSubmit swallows UserCancelledError, so the token (not an
+    // exception) is how it learns the user asked to stop.
+    const cancellationToken: CancellationToken = { cancelled: false };
     // Not yet created when this runs for a prefilled URL — falls back to the setting
     // it will be initialized from, so behavior doesn't change once it exists.
     let createNewFileCheckboxEl: HTMLInputElement | null = null;
@@ -795,7 +801,19 @@ export class YouTubeUrlModal extends Modal {
     });
 
     const cancelButton = buttonContainer.createEl("button", { text: "Cancel" });
-    cancelButton.addEventListener("click", () => this.close());
+    cancelButton.addEventListener("click", () => {
+      if (!isSubmitting) {
+        this.close();
+        return;
+      }
+      // Fetch/LLM work is already running: there's no in-flight request to
+      // abort, so flag it and let the next checkpoint (between chunks, between
+      // file formats, before file creation) stop it. The modal closes itself
+      // once that work unwinds and onSubmit's promise resolves.
+      cancellationToken.cancelled = true;
+      cancelButton.disabled = true;
+      cancelButton.setText("Cancelling…");
+    });
 
     const submitButton = buttonContainer.createEl("button", {
       text: "Fetch transcript",
@@ -878,6 +896,7 @@ export class YouTubeUrlModal extends Modal {
           languageCode,
           promptText,
           selectedPromptId,
+          cancellationToken,
         });
         if (result instanceof Promise) {
           result.then(() => {
@@ -889,6 +908,12 @@ export class YouTubeUrlModal extends Modal {
             submitButton.disabled = hasDuplicate;
             submitButton.setText("Fetch transcript");
             if (savePromptButton) savePromptButton.disabled = false;
+            // Reset Cancel in case it was clicked but the job failed for an
+            // unrelated reason first; otherwise a retry would reuse this same
+            // token and abort instantly as already-cancelled.
+            cancellationToken.cancelled = false;
+            cancelButton.disabled = false;
+            cancelButton.setText("Cancel");
           });
         } else {
           this.close();

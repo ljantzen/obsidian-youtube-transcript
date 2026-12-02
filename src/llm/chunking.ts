@@ -1,6 +1,7 @@
-import type { StatusCallback } from "../types";
+import type { StatusCallback, CancellationToken } from "../types";
 import { buildPrompt, getLanguageRequirement } from "./parser";
 import { withResumeRetry } from "./resumeOnVisible";
+import { throwIfCancelled } from "./cancellation";
 
 /**
  * Long transcripts are processed in chunks. A single LLM response is capped by
@@ -45,6 +46,8 @@ export interface ChunkedProcessingOptions {
   chunkSize?: number;
   /** Completed work, kept across retries so finished chunks are not re-sent. */
   state?: ChunkedProcessingState;
+  /** Checked between chunks and before the summary request; see CancellationToken. */
+  cancellationToken?: CancellationToken;
 }
 
 export interface ChunkedProcessingState {
@@ -272,9 +275,12 @@ export async function processTranscriptInChunks(
     generateSummary,
     providerName,
     statusCallback,
+    cancellationToken,
   } = options;
   const chunkSize = options.chunkSize ?? DEFAULT_CHUNK_SIZE;
   const state = options.state ?? createChunkedProcessingState();
+
+  throwIfCancelled(cancellationToken);
 
   // If the app is backgrounded mid-request, a mobile WebView can drop the
   // connection. Retry automatically once the app is visible again instead of
@@ -317,6 +323,7 @@ export async function processTranscriptInChunks(
   for (let i = 0; i < total; i++) {
     let output = state.chunkResults.get(i);
     if (output === undefined) {
+      throwIfCancelled(cancellationToken);
       if (statusCallback) {
         statusCallback(
           `Processing transcript with ${providerName} (part ${i + 1} of ${total})...`,
@@ -341,6 +348,7 @@ export async function processTranscriptInChunks(
   }
 
   if (state.summary === null) {
+    throwIfCancelled(cancellationToken);
     if (statusCallback) {
       statusCallback(`Generating summary with ${providerName}...`);
     }

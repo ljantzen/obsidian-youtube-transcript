@@ -7,6 +7,7 @@ import type {
   LLMResponse,
   StatusCallback,
   RetryModalConstructor,
+  CancellationToken,
 } from "../types";
 import { DEFAULT_SETTINGS } from "../settings";
 import { parseLLMResponse, getProcessingStatusMessage } from "./parser";
@@ -15,7 +16,7 @@ import {
   createChunkedProcessingState,
   type LLMCompletion,
 } from "./chunking";
-import { UserCancelledError } from "./openai";
+import { UserCancelledError } from "./cancellation";
 import { raceWithTimeout } from "./requestTimeout";
 
 export async function processWithGemini(
@@ -26,6 +27,7 @@ export async function processWithGemini(
   statusCallback?: StatusCallback,
   RetryModal?: RetryModalConstructor,
   transcriptLanguageCode?: string,
+  cancellationToken?: CancellationToken,
 ): Promise<LLMResponse> {
   if (!settings.geminiKey || settings.geminiKey.trim() === "") {
     console.debug(
@@ -150,6 +152,7 @@ export async function processWithGemini(
       complete: requestCompletion,
       statusCallback,
       state: chunkState,
+      cancellationToken,
     });
     return parseLLMResponse(responseContent.trim(), generateSummary);
   };
@@ -157,6 +160,11 @@ export async function processWithGemini(
   try {
     return await makeRequest();
   } catch (error: unknown) {
+    // Cancellation isn't a provider failure: let it propagate as-is so
+    // main.ts's silent-abort check (error instanceof UserCancelledError)
+    // still matches instead of this being re-wrapped into a shown error.
+    if (error instanceof UserCancelledError) throw error;
+
     const errorMessage =
       error instanceof Error ? error.message : "Unknown error";
 
